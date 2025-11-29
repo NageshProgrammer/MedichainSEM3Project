@@ -1,17 +1,25 @@
 const express = require('express');
 const router = express.Router();
-const hospitalController = require('../controllers/Hospitalcontroller');
-const PatientController = require('../controllers/PatientController');
+const cors = require('cors');
+const patientController = require('../controllers/PatientController');
 
-router.post('/hospital-signup', hospitalController.signup);
-router.post('/hospital-login', hospitalController.login);
-router.get('/hospital/profile', hospitalController.getProfile);
-router.get('/patient/search', hospitalController.searchPatients);
-router.post('/patient/send-otp', PatientController.sendOtp); // Expects { blockchainId, phone }
-router.post('/patient/verify-otp', PatientController.verifyOtp);
-router.post('/patient/signup', PatientController.signup);
-router.post('/patient/login', PatientController.login);
-router.get('/patient/profile', PatientController.getProfile);
-// router.get('/patient/download-medical-records', PatientController.downloadMedicalRecordsPdf); // Commented out
+// ✅ CORS setup
+router.use(
+  cors({
+    origin: process.env.CLIENT_URL || 'http://localhost:8080',
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+);
+
+// -------- Patient Routes --------
+router.post('/signup', patientController.signup);
+router.post('/login', patientController.login);
+router.post('/verify-otp-and-login', patientController.verifyAndLogin);
+
+router.get('/profile', patientController.verifyTokenMiddleware, patientController.getProfile);
+router.put('/profile', patientController.verifyTokenMiddleware, patientController.updateProfile);
+router.get('/download-medical-records', patientController.verifyTokenMiddleware, patientController.downloadMedicalRecords);
 
 module.exports = router;

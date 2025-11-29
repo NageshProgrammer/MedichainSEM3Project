@@ -2,79 +2,139 @@ const express = require('express');
 const mongoose = require('mongoose');
 const dotenv = require('dotenv');
 const cors = require('cors');
-const InsuranceRoutes = require('./routes/InsuranceRoutes');
+const http = require('http');
+const { Server } = require('socket.io');
 
-dotenv.config();
+dotenv.config({ override: true });
+
+const patientRoutes = require('./routes/PatientRoutes');
+const hospitalRoutes = require('./routes/HospitalRoutes'); // ✅ Correct file
+const insuranceRoutes = require('./routes/Insuranceroutes');
 
 const app = express();
+const server = http.createServer(app);
 
-// Middleware
-app.use(express.json());
-app.use(cors({
-  origin: ['http://localhost:3000', 'http://localhost:8080'],
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: true,
-}));
+// ✅ Allow multiple frontend origins
+const allowedOrigins = [
+  'http://localhost:8080',
+  'http://localhost:5173',
+  process.env.CLIENT_URL
+].filter(Boolean);
 
-// Validate environment variables
-if (!process.env.MONGO_URI) {
-  console.error('Error: MONGO_URI is not defined in .env file');
-  process.exit(1);
-}
-if (!process.env.JWT_SECRET) {
-  console.error('Error: JWT_SECRET is not defined in .env file');
-  process.exit(1);
-}
-if (!process.env.PORT) {
-  console.warn('Warning: PORT is not defined in .env file, defaulting to 5000');
-}
-if (!process.env.NODE_ENV) {
-  console.warn('Warning: NODE_ENV is not defined in .env file, defaulting to development');
-}
+const io = new Server(server, {
+  cors: {
+    origin: allowedOrigins,
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    credentials: true,
+  },
+});
 
-// MongoDB Connection
-mongoose.connect(process.env.MONGO_URI, {
-  useNewUrlParser: true,
-  useUnifiedTopology: true,
-})
-  .then(() => console.log('MongoDB connected successfully at', new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })))
-  .catch((err) => {
-    console.error('MongoDB connection error:', err.message);
+const PORT = process.env.PORT || 5000;
+
+const requiredEnvVars = [
+  'MONGO_URI',
+  'JWT_SECRET',
+  'TWILIO_ACCOUNT_SID',
+  'TWILIO_AUTH_TOKEN',
+  'TWILIO_VERIFY_SERVICE_SID',
+];
+requiredEnvVars.forEach(envVar => {
+  if (!process.env[envVar]) {
+    console.error(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] Error: ${envVar} is not defined in the .env file.`);
+    process.exit(1);
+  }
+});
+
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() =>
+    console.log(
+      `[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] ✅ MongoDB connected`
+    )
+  )
+  .catch(err => {
+    console.error(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] ❌ MongoDB connection error:`, err.message);
     process.exit(1);
   });
 
-// Routes
-app.use('/api/auth', InsuranceRoutes);
-
-// Request Logger
+app.use(express.json()); // Parse JSON bodies first
 app.use((req, res, next) => {
-  console.log(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] ${req.method} ${req.url}`);
+  console.log(
+    `[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] Raw request body:`,
+    req.body
+  );
   next();
 });
 
-// 404 Handler
+// ✅ Apply CORS with multiple origins
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        console.warn(`Blocked by CORS: ${origin}`);
+        callback(new Error('Not allowed by CORS'));
+      }
+    },
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+);
+
 app.use((req, res, next) => {
-  res.status(404).json({ 
-    message: `Route ${req.originalUrl} not found`, 
+  req.io = io;
+  next();
+});
+
+app.use((req, res, next) => {
+  console.log(
+    `[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] ${req.method} ${req.originalUrl}`
+  );
+  next();
+});
+
+// Routes
+app.use('/api/patient', patientRoutes);
+app.use('/api/hospital', hospitalRoutes); // ✅ Now clean
+app.use('/api/insurance', insuranceRoutes);
+app.use('/api/contact', require('./routes/contactRoutes'));
+
+// Socket.io events
+io.on('connection', socket => {
+  console.log(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] 🔗 User connected: ${socket.id}`);
+  socket.on('join-room', userId => {
+    socket.join(userId);
+    console.log(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] 👥 User ${socket.id} joined room ${userId}`);
+  });
+  socket.on('disconnect', () => {
+    console.log(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] ❌ User disconnected: ${socket.id}`);
+  });
+});
+
+// 404 Handler
+app.use((req, res) => {
+  res.status(404).json({
+    message: `Route ${req.originalUrl} not found`,
     success: false,
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
   });
 });
 
 // Global Error Handler
 app.use((err, req, res, next) => {
-  console.error('Global error:', err.stack);
-  res.status(500).json({ 
-    message: 'Internal server error', 
+  console.error(`[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] 🔥 Global error:`, err.stack);
+  res.status(err.status || 500).json({
+    message: 'Internal server error',
     success: false,
     error: process.env.NODE_ENV === 'development' ? err.message : undefined,
-    timestamp: new Date().toISOString()
+    timestamp: new Date().toISOString(),
   });
 });
 
-// Start server
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Server is running on port ${PORT} at`, new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }));
+server.listen(PORT, () => {
+  console.log(
+    `[${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}] 🚀 Server running on port ${PORT}`
+  );
 });
